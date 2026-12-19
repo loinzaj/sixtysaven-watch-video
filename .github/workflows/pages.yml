@@ -18,13 +18,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip HLS video
+      - name: Download HLS from Vercel Blob
         run: |
-          mkdir -p site
-          unzip -o hls-video.zip -d site
-          if [ ! -f site/master.m3u8 ]; then found=$(find site -name master.m3u8 | head -n 1); src=$(dirname "$found"); cp -a "$src"/. site/; fi
-          test -f site/master.m3u8
-          ls -la site
+          python3 - <<'PY'
+          import os, posixpath, urllib.request
+          BASE = "https://ixjov5bm9y6utkkt.public.blob.vercel-storage.com/hls"
+          def dl(rel):
+              rel = rel.strip().lstrip("/")
+              if rel.startswith(BASE):
+                  rel = rel[len(BASE):].lstrip("/")
+              dest = os.path.join("site", rel)
+              os.makedirs(os.path.dirname(dest) or "site", exist_ok=True)
+              print("GET", BASE + "/" + rel, "->", dest, flush=True)
+              urllib.request.urlretrieve(BASE + "/" + rel, dest)
+              return dest
+          def entries(path):
+              return [l.strip() for l in open(path) if l.strip() and not l.strip().startswith("#")]
+          master = dl("master.m3u8")
+          print(open(master).read())
+          try:
+              dl("hls.light.min.js")
+          except Exception as e:
+              print("hls.light.min.js failed:", e)
+          variants = entries(master)
+          print("variants:", variants)
+          total_seg = 0
+          for v in variants:
+              p = dl(v)
+              segs = entries(p)
+              print(v, "segments:", len(segs), segs[:3])
+              d = posixpath.dirname(v)
+              for s in segs:
+                  dl(posixpath.join(d, s) if d else s)
+                  total_seg += 1
+          files = []
+          for root, dirs, names in os.walk("site"):
+              for n in names:
+                  files.append(os.path.join(root, n))
+          print("total files:", len(files), "segments:", total_seg, "bytes:", sum(os.path.getsize(f) for f in files))
+          for f in sorted(files):
+              print(f, os.path.getsize(f))
+          assert os.path.isfile("site/master.m3u8")
+          assert total_seg > 0
+          PY
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
